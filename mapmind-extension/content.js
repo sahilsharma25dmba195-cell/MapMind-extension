@@ -92,6 +92,7 @@
     }
 
     const clonedDocument = document.cloneNode(true);
+    clonedDocument.querySelectorAll('nav, [role="navigation"]').forEach(node => node.remove());
     const reader = new Readability(clonedDocument, {
       charThreshold: MIN_CONTENT_LENGTH
     });
@@ -107,19 +108,61 @@
     return article;
   }
 
-  function extractPageContent() {
-    const article = extractWithReadability();
-    const normalizedText = normalizeExtractedText(article.textContent);
+  // Email layouts often split a single issue across tables or an embedded document.
+  function readNewsletter() {
+    const docs = [document];
+    for (const frame of document.querySelectorAll("iframe")) {
+      if (frame.getClientRects().length && frame.contentDocument?.body) {
+        docs.push(frame.contentDocument);
+      }
+    }
 
-    validateQuality(normalizedText);
+    let best = "";
+    for (const doc of docs) {
+      const roots = [...doc.querySelectorAll('article, main, [role="main"], [itemprop="articleBody"]')];
+      if (!roots.length || doc !== document || doc.querySelector("table")) roots.push(doc.body);
+      for (const root of roots) {
+        const blocks = [];
+        for (const el of root.querySelectorAll("h1,h2,h3,h4,p,li,td,div,blockquote")) {
+          if (el.closest('nav,footer,aside,form,[hidden],[aria-hidden="true"],[role="navigation"]') ||
+              el.querySelector("p,li,td,div,blockquote,h1,h2,h3,h4") ||
+              !el.getClientRects().length || doc.defaultView.getComputedStyle(el).visibility !== "visible") continue;
+          const line = normalizeExtractedText(el.innerText);
+          if (!line) continue;
+          const linked = Array.from(el.querySelectorAll("a")).reduce((n, a) => n + a.innerText.length, 0);
+          if (linked < line.length * 0.6) blocks.push(line);
+        }
+
+        // Require substantial prose even when an issue has many short headings.
+        const prose = blocks.filter(line => line.length >= 80 && /[.!?。！？]/u.test(line));
+        const text = blocks.join("\n\n");
+        if (prose.join(" ").length >= MIN_CONTENT_LENGTH && text.length > best.length) best = text;
+      }
+    }
+    return best;
+  }
+
+  function extractPageContent() {
+    let article;
+    let normalizedText;
+    let sourceSelector = getSourceSelectorHint();
+    try {
+      article = extractWithReadability();
+      normalizedText = normalizeExtractedText(article.textContent);
+      validateQuality(normalizedText);
+    } catch (error) {
+      normalizedText = readNewsletter();
+      if (!normalizedText) throw error;
+      sourceSelector = "newsletter";
+    }
 
     const wasTruncated = normalizedText.length > MAX_TEXT_LENGTH;
     const text = wasTruncated ? normalizedText.slice(0, MAX_TEXT_LENGTH).trimEnd() : normalizedText;
 
     return {
-      title: String(article.title || document.title || location.hostname || "Untitled page").trim(),
+      title: String(article?.title || document.title || location.hostname || "Untitled page").trim(),
       text,
-      sourceSelector: getSourceSelectorHint(),
+      sourceSelector,
       charCount: normalizedText.length,
       wasTruncated
     };

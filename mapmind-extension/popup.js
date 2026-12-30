@@ -3,7 +3,7 @@ const PROVIDER_STORAGE_KEY = "ai_provider";
 const REQUEST_LOCKS_KEY = "mapmind_request_locks";
 const PENDING_IMPORT_KEY = "mapmind_pending_import";
 const REQUEST_LOCK_TTL_MS = 90000;
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 const REQUEST_ACTION = "mapmind:extract-page-content";
 const RESPONSE_ACTION = "mapmind:page-content";
 const IMPORT_BASE_URL = "https://mapmind.online/?import=true";
@@ -146,8 +146,15 @@ function bindEvents() {
   elements.setupSaveButton.addEventListener("click", handleInitialKeySave);
   elements.settingsSaveButton.addEventListener("click", handleSettingsKeySave);
   elements.settingsBackButton.addEventListener("click", () => showState(state.lastNonSettingsState || "ready"));
-  elements.extractButton.addEventListener("click", handleExtractAndImport);
-  elements.retryButton.addEventListener("click", handleExtractAndImport);
+  elements.extractButton.addEventListener("click", () => handleExtractAndImport());
+  const manual = document.getElementById("manualText");
+  manual.addEventListener("input", () => {
+    elements.retryButton.textContent = manual.value.trim() ? "Create notes from pasted text" : state.errorRetryLabel;
+  });
+  elements.retryButton.addEventListener("click", () => {
+    const text = document.getElementById("manualEntry").classList.contains("hidden") ? "" : manual.value.trim();
+    handleExtractAndImport(text);
+  });
   elements.errorActionButton.addEventListener("click", handleErrorAction);
   elements.settingsToggle.addEventListener("click", openSettings);
   elements.openImportButton.addEventListener("click", focusImportTab);
@@ -183,20 +190,29 @@ async function initializeReadyView() {
   state.activeTabId = activeTab.id;
   state.currentPageTitle = truncateText(activeTab.title || "Current page", 60);
   elements.pageTitle.textContent = state.currentPageTitle;
+  document.getElementById("sourceHost").textContent = activeTab.url
+    ? new URL(activeTab.url).hostname.replace(/^www\./, "") || "Current page" : "Current page";
+  document.getElementById("pageStats").textContent = "Reading page…";
   showState("ready");
 
   try {
     const pageData = await requestPageContent(state.activeTabId);
     applyPageData(pageData, activeTab.title || "Current page");
   } catch (error) {
+    if (getVisibleStateName() !== "ready") return;
+    document.getElementById("pageStats").textContent = "No article detected";
     if (!isNonBlockingExtractionError(error)) {
       throw error;
     }
+    showErrorState(error);
   }
 }
 
 function applyPageData(pageData, fallbackTitle) {
   state.currentPageTitle = truncateText(pageData.title || fallbackTitle || "Current page", 60);
+  document.getElementById("pageStats").textContent = pageData.wasTruncated
+    ? "First 8,000 characters will be used"
+    : pageData.text.trim().split(/\s+/).length.toLocaleString() + " words detected";
   state.currentPageText = pageData.text;
   state.currentPageMetadata = {
     sourceSelector: String(pageData.sourceSelector || "").trim(),
@@ -249,7 +265,7 @@ async function handleSettingsKeySave() {
   }
 }
 
-async function handleExtractAndImport() {
+async function handleExtractAndImport(pastedText = "") {
   const tabId = state.activeTabId;
 
   if (!state.apiKey) {
@@ -281,7 +297,9 @@ async function handleExtractAndImport() {
     inFlightRequests.set(tabId, requestLock.token);
     showLoadingState();
 
-    const pageData = await requestPageContent(tabId);
+    const pageData = pastedText
+      ? { text: pastedText, charCount: pastedText.length, sourceSelector: "paste" }
+      : await requestPageContent(tabId);
     applyPageData(pageData, state.currentPageTitle);
 
     if (!state.currentPageText) {
@@ -389,6 +407,7 @@ function syncProviderInputs() {
 
 function updateProviderUI() {
   const provider = getProviderConfig(state.provider);
+  document.getElementById("providerName").textContent = provider.label;
   elements.setupApiKey.placeholder = provider.placeholder;
   elements.settingsApiKey.placeholder = provider.placeholder;
   elements.setupApiKeyLabel.textContent = provider.setupLabel;
@@ -444,6 +463,8 @@ function showErrorState(errorInput) {
   state.errorRetryLabel = presentation.retryLabel;
   state.showRetryAction = presentation.showRetryAction;
   elements.errorMessage.textContent = presentation.message;
+  document.getElementById("manualEntry").classList.toggle("hidden", !isNonBlockingExtractionError(error));
+  document.getElementById("manualText").value = "";
   renderErrorStateControls();
   showState("error");
 }
@@ -585,17 +606,11 @@ function getErrorPresentation(error) {
         action: null
       };
     case "low_quality_content":
-      return {
-        message: "This page does not contain enough readable article text to extract notes.",
-        showRetryAction: true,
-        retryLabel: "Try again",
-        action: null
-      };
     case "unsupported_page":
       return {
-        message: "This page looks more like navigation, search results, or short snippets than a readable article.",
+        message: "We couldn’t read enough text. Wait for the page to load and retry, or paste the story below.",
         showRetryAction: true,
-        retryLabel: "Try another page",
+        retryLabel: "Retry page",
         action: null
       };
     case "request_timeout":
