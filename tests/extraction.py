@@ -9,7 +9,7 @@ issue = f"<table><tr><td><h2>Jensanity</h2><p>{story}</p></td></tr></table>"
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(executable_path="/usr/bin/chromium")
 
-    def extract(html):
+    def extract(html, brew=False):
         page = browser.new_page()
         page.set_content(html)
         page.evaluate("""window.chrome.runtime = {
@@ -18,10 +18,10 @@ with sync_playwright() as playwright:
         }""")
         for script in ["vendor/Readability.js", "content.js"]:
             page.add_script_tag(path=ROOT / script)
-        result = page.evaluate("""() => {
-          window.extract({action: "mapmind:extract-page-content"}, {}, () => {});
+        result = page.evaluate("""issue => {
+          window.extract({issue, action: "mapmind:extract-page-content"}, {}, () => {});
           return window.result;
-        }""")
+        }""", brew)
         page.close()
         return result
 
@@ -34,4 +34,9 @@ with sync_playwright() as playwright:
     assert article["wasTruncated"] and len(article["text"]) == 10000
     short = extract(f"<main><span>{story[:260]}</span></main>")["payload"]
     assert short["text"].startswith("The company")
+    sandbox = f'<iframe sandbox srcdoc="<nav>Menu</nav>{issue}<script>ignore()</script>"></iframe>'
+    recovered = extract(sandbox, brew=True)["payload"]
+    assert story.strip() in recovered["text"] and recovered["sourceSelector"] == "frame"
+    assert "Menu" not in recovered["text"] and "ignore()" not in recovered["text"]
+    assert "error" in extract(sandbox)
     browser.close()

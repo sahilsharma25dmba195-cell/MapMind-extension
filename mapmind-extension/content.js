@@ -150,6 +150,27 @@
     return prose.join(" ").length >= 200 ? text : "";
   }
 
+  // A sandboxed issue can expose inline HTML even when contentDocument is null.
+  // Keep markup inert and local. Never request a frame URL or run its scripts.
+  function readBrewIssue() {
+    let best = "";
+    for (const frame of document.querySelectorAll("iframe[srcdoc]")) {
+      if (frame.offsetWidth < 250 || frame.offsetHeight < 120 ||
+          getComputedStyle(frame).visibility !== "visible") continue;
+      const template = document.createElement("template");
+      template.innerHTML = frame.srcdoc;
+      const fragment = template.content;
+      fragment.querySelectorAll(
+        'head,script,style,noscript,nav,footer,form,[hidden],[aria-hidden="true"]'
+      ).forEach(node => node.remove());
+      fragment.querySelectorAll("br,p,li,div,h1,h2,h3,h4,td,tr").forEach(node => node.after("\n"));
+      const text = normalizeExtractedText(fragment.textContent);
+      const prose = text.split("\n").filter(line => line.length >= 60 && /[.!?]/.test(line));
+      if (prose.join(" ").length >= 200 && text.length > best.length) best = text;
+    }
+    return best;
+  }
+
   function extractPageContent(messageIsIssue) {
     const selected = window.getSelection()?.toString().trim();
     if (selected?.length >= 40) {
@@ -159,6 +180,7 @@
         wasTruncated: selected.length > MAX_TEXT_LENGTH
       };
     }
+    const embedded = messageIsIssue && window === window.top ? readBrewIssue() : "";
     let article;
     let normalizedText;
     let sourceSelector = getSourceSelectorHint();
@@ -167,7 +189,7 @@
       normalizedText = normalizeExtractedText(article.textContent);
       validateQuality(normalizedText);
     } catch (error) {
-      normalizedText = readNewsletter() || renderedIssue();
+      normalizedText = readNewsletter() || renderedIssue() || embedded;
       if (!normalizedText) throw error;
       sourceSelector = "newsletter";
     }
@@ -178,6 +200,11 @@
         normalizedText = rendered;
         sourceSelector = "newsletter";
       }
+    }
+
+    if (embedded && embedded.length >= normalizedText.length) {
+      normalizedText = embedded;
+      sourceSelector = "frame";
     }
 
     const wasTruncated = normalizedText.length > MAX_TEXT_LENGTH;

@@ -2,7 +2,7 @@ const STORAGE_KEY = "openai_api_key";
 const PROVIDER_STORAGE_KEY = "ai_provider";
 const REQUEST_LOCKS_KEY = "mapmind_request_locks";
 const REQUEST_LOCK_TTL_MS = 90000;
-const VERSION = "1.2.0";
+const VERSION = "1.3.0";
 const REQUEST_ACTION = "mapmind:extract-page-content";
 const RESPONSE_ACTION = "mapmind:page-content";
 
