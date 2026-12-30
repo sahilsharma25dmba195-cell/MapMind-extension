@@ -1,7 +1,7 @@
 const REQUEST_TIMEOUT_MS = 30000;
 const RETRY_DELAYS_MS = [800, 1600];
-const PENDING_IMPORT_KEY = "mapmind_pending_import";
-const MAPMIND_IMPORT_URL = "https://mapmind.online/?import=true";
+const stageKey = id => "import:" + id;
+const STAGE_URL = "https://themapmind.com/?mapmindStage=1";
 const VALID_REGIONS = [
   "Global",
   "North America",
@@ -127,87 +127,42 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.action === "openMapMindImport") {
-    console.log("openMapMindImport received, creating tab...");
-    chrome.tabs.create({ url: MAPMIND_IMPORT_URL, active: true }, (tab) => {
-      const createError = chrome.runtime.lastError;
-      if (createError) {
-        console.error("MapMind tab open failed:", createError.message);
-        return;
-      }
-
-      const tabId = tab?.id;
-      if (typeof tabId !== "number") {
-        console.error("MapMind tab open failed: missing tab id");
-        return;
-      }
-      console.log("Tab created, tabId:", tabId);
-
-      const injectPendingImport = () => {
-        console.log("Tab complete, reading from storage...");
-        chrome.storage.local.get(PENDING_IMPORT_KEY, (result) => {
-          const getError = chrome.runtime.lastError;
-          if (getError) {
-            console.error("Pending import read failed:", getError.message);
-            return;
-          }
-
-          console.log("Storage data found:", !!result[PENDING_IMPORT_KEY]);
-          if (!result[PENDING_IMPORT_KEY]) {
-            return;
-          }
-
-          const data = result[PENDING_IMPORT_KEY];
-          chrome.scripting.executeScript(
-            {
-              target: { tabId },
-              func: (jsonData) => {
-                sessionStorage.setItem("mapmind_pending_import", jsonData);
-              },
-              args: [data]
-            },
-            () => {
-              const injectionError = chrome.runtime.lastError;
-              if (injectionError) {
-                console.log("Injection failed:", injectionError.message);
-                console.error("Injection failed:", injectionError.message);
-              } else {
-                console.log("sessionStorage injection successful");
-                chrome.storage.local.remove(PENDING_IMPORT_KEY, () => {
-                  const removeError = chrome.runtime.lastError;
-                  if (removeError) {
-                    console.error("Pending import cleanup failed:", removeError.message);
-                  }
-                });
-              }
-            }
-          );
-        });
-      };
-
-      const listener = (updatedTabId, changeInfo) => {
-        if (updatedTabId === tabId && changeInfo.status === "complete") {
-          chrome.tabs.onUpdated.removeListener(listener);
-          injectPendingImport();
-        }
-      };
-
-      chrome.tabs.onUpdated.addListener(listener);
-
-      if (tab.status === "complete") {
-        chrome.tabs.onUpdated.removeListener(listener);
-        injectPendingImport();
-      }
-    });
-
-    sendResponse({ ok: true });
+    openImporter(message.notes).then(sendResponse, error => sendResponse({ error: error.message }));
     return true;
   }
 
-  return;
+  if (message.action === "stageNotes" && sender.frameId === 0 &&
+      sender.url === STAGE_URL && sender.tab?.id != null) {
+    const key = stageKey(sender.tab.id);
+    chrome.storage.session.get(key).then(data => sendResponse(data[key] || null));
+    return true;
+  }
+
+  if (message.action === "notesStaged" && sender.frameId === 0 &&
+      sender.url === STAGE_URL && sender.tab?.id != null) {
+    chrome.storage.session.remove(stageKey(sender.tab.id)).then(() => sendResponse(true));
+    return true;
+  }
 });
 
+chrome.tabs.onRemoved.addListener(id => chrome.storage.session.remove(stageKey(id)));
+
+async function openImporter(notes) {
+  if (!Array.isArray(notes) || !notes.length) throw new Error("No notes to import.");
+  // Bind each handoff to its destination before navigation, even for concurrent imports.
+  const tab = await chrome.tabs.create({ url: "about:blank", active: false });
+  try {
+    await chrome.storage.session.set({ [stageKey(tab.id)]: JSON.stringify(notes) });
+    await chrome.tabs.update(tab.id, { url: STAGE_URL, active: true });
+    return { tabId: tab.id };
+  } catch (error) {
+    await chrome.storage.session.remove(stageKey(tab.id));
+    throw error;
+  }
+}
+
 async function convertToNotes(message) {
-  const text = String(message.text || "").trim();
+  const text = String(message.text || "").trim().slice(0, 10000);
   const apiKey = String(message.apiKey || "").trim();
   const providerKey = getProviderKey(message.provider);
   const provider = PROVIDERS[providerKey];
@@ -616,7 +571,7 @@ function buildUserContent(text, metadata) {
   const lines = [String(text || "").trim()];
 
   if (metadata.wasTruncated) {
-    lines.push("NOTE: Source text truncated at 8000 chars. Focus on first half.");
+    lines.push("NOTE: Source text truncated at 10000 chars.");
   }
 
   return lines.filter(Boolean).join("\n\n");

@@ -23,7 +23,7 @@
             type="button"
             aria-label="Open settings"
           >
-            ⚙
+            ⚙︎
           </button>
         </header>
 
@@ -83,6 +83,10 @@
             <p id="pageStats" class="helper-text" role="status"></p>
           </div>
 
+          <details id="preview">
+            <summary>Review or edit text</summary>
+            <textarea class="text-input" id="sourceText" aria-label="Text to convert" maxlength="10000" rows="6"></textarea>
+          </details>
           <button id="extractButton" class="primary-button" type="button">
             Create notes  →
           </button>
@@ -120,12 +124,12 @@
         <section id="errorState" class="state hidden">
           <div class="status-icon error-icon" aria-hidden="true">!</div>
           <div class="state-copy centered-copy">
-            <h1 class="state-title">Couldn’t create notes</h1>
-            <p id="errorMessage" class="state-subtitle error-message">Please try again.</p>
+            <h1 class="state-title">Import paused</h1>
+            <p role="alert" id="errorMessage" class="state-subtitle error-message">Please try again.</p>
           </div>
 
           <label class="hidden" id="manualEntry">Paste newsletter or article text
-            <textarea id="manualText" class="text-input" maxlength="8000" rows="5" placeholder="Up to 8,000 characters"></textarea>
+            <textarea id="manualText" class="text-input" maxlength="10000" rows="5" placeholder="Up to 10,000 characters"></textarea>
           </label>
           <button id="retryButton" class="primary-button" type="button">Try again</button>
           <button id="errorActionButton" class="inline-link hidden" type="button">
@@ -166,7 +170,7 @@
             <button id="settingsBackButton" class="ghost-button" type="button">Back</button>
           </div>
 
-          <p class="helper-text version-text">Extension version 1.1.0</p>
+          <p class="helper-text version-text">Extension version 1.2.0</p>
         </section>
       </section>
     </main>

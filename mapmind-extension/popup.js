@@ -1,12 +1,10 @@
 const STORAGE_KEY = "openai_api_key";
 const PROVIDER_STORAGE_KEY = "ai_provider";
 const REQUEST_LOCKS_KEY = "mapmind_request_locks";
-const PENDING_IMPORT_KEY = "mapmind_pending_import";
 const REQUEST_LOCK_TTL_MS = 90000;
-const VERSION = "1.1.0";
+const VERSION = "1.2.0";
 const REQUEST_ACTION = "mapmind:extract-page-content";
 const RESPONSE_ACTION = "mapmind:page-content";
-const IMPORT_BASE_URL = "https://mapmind.online/?import=true";
 
 const PROVIDERS = {
   openai: {
@@ -64,7 +62,7 @@ const state = {
   currentPageTitle: "Current page",
   currentPageText: "",
   currentPageMetadata: createEmptyPageMetadata(),
-  lastImportUrl: "",
+  lastNotes: [],
   lastImportTabId: null,
   loadingTimerId: null,
   lastNonSettingsState: "ready",
@@ -146,6 +144,9 @@ function bindEvents() {
   elements.setupSaveButton.addEventListener("click", handleInitialKeySave);
   elements.settingsSaveButton.addEventListener("click", handleSettingsKeySave);
   elements.settingsBackButton.addEventListener("click", () => showState(state.lastNonSettingsState || "ready"));
+  document.getElementById("sourceText").addEventListener("input", event => {
+    document.getElementById("pageStats").textContent = event.target.value.length.toLocaleString() + " / 10,000 characters";
+  });
   elements.extractButton.addEventListener("click", () => handleExtractAndImport());
   const manual = document.getElementById("manualText");
   manual.addEventListener("input", () => {
@@ -181,38 +182,64 @@ function bindEvents() {
 
 async function initializeReadyView() {
   clearLoadingTimer();
-  state.lastImportUrl = "";
+  state.lastNotes = [];
   state.lastImportTabId = null;
   state.currentPageText = "";
   state.currentPageMetadata = createEmptyPageMetadata();
 
   const activeTab = await queryActiveTab();
   state.activeTabId = activeTab.id;
+  state.issue = /^https:\/\/([a-z0-9-]+\.)*morningbrew\.com\/.*issues\//i.test(activeTab.url);
+  document.getElementById("preview").open = false;
+  document.getElementById("sourceText").value = "";
   state.currentPageTitle = truncateText(activeTab.title || "Current page", 60);
   elements.pageTitle.textContent = state.currentPageTitle;
   document.getElementById("sourceHost").textContent = activeTab.url
     ? new URL(activeTab.url).hostname.replace(/^www\./, "") || "Current page" : "Current page";
   document.getElementById("pageStats").textContent = "Reading page…";
   showState("ready");
+  elements.extractButton.disabled = true;
+  document.getElementById("preview").classList.add("hidden");
 
   try {
-    const pageData = await requestPageContent(state.activeTabId);
+    let pageData;
+    try {
+      pageData = await requestPageContent(activeTab.id);
+    } catch (error) {
+      if (!state.issue || !isNonBlockingExtractionError(error)) throw error;
+      // A dynamically inserted newsletter frame may still be registering its listener.
+      pageData = await requestPageContent(activeTab.id);
+    }
+    if (getVisibleStateName() !== "ready" && getVisibleStateName() !== "settings") return;
     applyPageData(pageData, activeTab.title || "Current page");
   } catch (error) {
+    if (getVisibleStateName() === "settings") {
+      document.getElementById("pageStats").textContent = "No article detected. Paste text below.";
+      document.getElementById("preview").open = true;
+      return;
+    }
     if (getVisibleStateName() !== "ready") return;
     document.getElementById("pageStats").textContent = "No article detected";
     if (!isNonBlockingExtractionError(error)) {
       throw error;
     }
     showErrorState(error);
+  } finally {
+    elements.extractButton.disabled = false;
+    document.getElementById("preview").classList.remove("hidden");
   }
 }
 
 function applyPageData(pageData, fallbackTitle) {
   state.currentPageTitle = truncateText(pageData.title || fallbackTitle || "Current page", 60);
   document.getElementById("pageStats").textContent = pageData.wasTruncated
-    ? "First 8,000 characters will be used"
+    ? "First 10,000 characters will be used"
     : pageData.text.trim().split(/\s+/).length.toLocaleString() + " words detected";
+  document.getElementById("sourceText").value = pageData.text;
+  if (pageData.sourceSelector === "selection" || pageData.sourceSelector === "frame") {
+    document.getElementById("preview").open = true;
+    document.getElementById("pageStats").textContent += pageData.sourceSelector === "frame" ? " · Embedded story" : " · Selection";
+  }
   state.currentPageText = pageData.text;
   state.currentPageMetadata = {
     sourceSelector: String(pageData.sourceSelector || "").trim(),
@@ -297,9 +324,17 @@ async function handleExtractAndImport(pastedText = "") {
     inFlightRequests.set(tabId, requestLock.token);
     showLoadingState();
 
-    const pageData = pastedText
-      ? { text: pastedText, charCount: pastedText.length, sourceSelector: "paste" }
-      : await requestPageContent(tabId);
+    const retry = !document.getElementById("manualEntry").classList.contains("hidden");
+    const preview = document.getElementById("sourceText").value;
+    const text = retry ? pastedText : preview;
+    let pageData;
+    if (text === state.currentPageText && text) {
+      pageData = { text, ...state.currentPageMetadata };
+    } else if (text || (!retry && state.currentPageText)) {
+      pageData = { text: text.trim(), charCount: text.length, sourceSelector: "edited" };
+    } else {
+      pageData = await requestPageContent(tabId);
+    }
     applyPageData(pageData, state.currentPageTitle);
 
     if (!state.currentPageText) {
@@ -323,16 +358,11 @@ async function handleExtractAndImport(pastedText = "") {
     }
 
     const notes = Array.isArray(response.notes) ? response.notes : [];
-    const importPayload = JSON.stringify(notes);
-
-    await storageSet({
-      [PENDING_IMPORT_KEY]: importPayload
-    });
-
-    await runtimeSendMessage({ action: "openMapMindImport" });
-
-    state.lastImportUrl = IMPORT_BASE_URL;
-    state.lastImportTabId = null;
+    state.lastNotes = notes;
+    // Activating the destination tab closes the popup and cancels pending cleanup.
+    await releaseRequestLock(requestLock);
+    requestLock = null;
+    await launchImport(notes);
     showSuccessState(notes.length);
   } catch (error) {
     showErrorState(error || "Something went wrong");
@@ -373,14 +403,17 @@ async function focusImportTab() {
     }
   }
 
-  if (state.lastImportUrl) {
-    try {
-      await createTab(state.lastImportUrl, true);
-      window.close();
-    } catch (error) {
-      showErrorState(error || "Unable to open the MapMind import page");
-    }
+  try {
+    await launchImport(state.lastNotes);
+  } catch (error) {
+    showErrorState(error);
   }
+}
+
+async function launchImport(notes) {
+  const result = await runtimeSendMessage({ action: "openMapMindImport", notes });
+  if (!result?.tabId) throw new Error(result?.error || "Could not open MapMind.");
+  state.lastImportTabId = result.tabId;
 }
 
 async function saveSettings(apiKey, provider) {
@@ -671,19 +704,28 @@ async function requestPageContent(tabId) {
   try {
     await executeScript(tabId);
   } catch (error) {
-    throw new Error("This page cannot be accessed by the extension. Open a regular webpage and try again.");
+    throw { code: "unsupported_page" };
   }
 
   const requestId = `mapmind-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
+  const issue = state.issue;
   return new Promise((resolve, reject) => {
-    const timeoutId = window.setTimeout(() => {
+    let best;
+    let failure;
+    let settle;
+    function finish() {
       cleanup();
-      reject(new Error("Timed out while extracting article content from this page"));
+      if (best) resolve(best);
+      else reject(failure || { code: "low_quality_content" });
+    }
+    const timeoutId = window.setTimeout(() => {
+      finish();
     }, 5000);
 
     function cleanup() {
       window.clearTimeout(timeoutId);
+      window.clearTimeout(settle);
       chrome.runtime.onMessage.removeListener(onMessage);
     }
 
@@ -696,31 +738,36 @@ async function requestPageContent(tabId) {
         return;
       }
 
-      cleanup();
-
-      if (message.error) {
-        reject(message.error);
-        return;
+      const candidate = message.payload;
+      if (candidate?.text) {
+        // Prefer an explicit selection, then the longest readable issue body.
+        const selected = candidate.sourceSelector === "selection";
+        if (!best || selected || (best.sourceSelector !== "selection" && candidate.charCount > best.charCount)) {
+          best = { ...candidate };
+          if (sender.frameId && !selected) {
+            best.sourceSelector = "frame";
+            best.title = state.currentPageTitle;
+          }
+        }
+      } else if (!sender.frameId) {
+        failure = message.error;
       }
-
-      resolve({
-        title: String(message.payload?.title || "").trim(),
-        text: String(message.payload?.text || "").trim(),
-        sourceSelector: String(message.payload?.sourceSelector || "").trim(),
-        charCount: Number(message.payload?.charCount) || 0,
-        wasTruncated: Boolean(message.payload?.wasTruncated)
-      });
+      if (!issue) finish();
+      else {
+        window.clearTimeout(settle);
+        settle = window.setTimeout(finish, best ? 350 : 900);
+      }
     }
 
     chrome.runtime.onMessage.addListener(onMessage);
-    chrome.tabs.sendMessage(tabId, { action: REQUEST_ACTION, requestId }, () => {
+    chrome.tabs.sendMessage(tabId, { action: REQUEST_ACTION, requestId, issue }, () => {
       const runtimeError = chrome.runtime.lastError;
       if (!runtimeError) {
         return;
       }
 
       cleanup();
-      reject(new Error("Unable to read this page. Refresh the tab and try again."));
+      reject({ code: "unsupported_page" });
     });
   });
 }
