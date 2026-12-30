@@ -21,8 +21,8 @@ with sync_playwright() as playwright:
           const msg = {requestId: m.requestId, action: 'mapmind:page-content'};
           listener({...msg, error: {code: 'low_quality_content'}}, {tab: {id}, frameId: 0});
           if (m.issue && !location.search) {
-            const text = 'Sample newsletter text. '.repeat(1000);
-            setTimeout(() => listener({...msg, payload: {text, charCount:30000, wasTruncated:true}},
+            const text = 'Sample newsletter text. '.repeat(500).slice(0, 10000);
+            setTimeout(() => listener({...msg, payload: {text, charCount:12000, wasTruncated:true}},
               {tab:{id}, frameId:3}), 50);
           }
           cb();
@@ -41,7 +41,7 @@ with sync_playwright() as playwright:
     page.set_default_timeout(5000)
     page.goto("https://test.local/popup.html")
     page.wait_for_selector("#sourceText")
-    assert len(page.input_value("#sourceText").split()) == 3000
+    assert len(page.input_value("#sourceText")) == 10000
     assert page.locator("body").bounding_box()["height"] < 600
     page.fill("#sourceText", "Edited text")
     page.click("#extractButton")
@@ -49,8 +49,8 @@ with sync_playwright() as playwright:
     assert page.evaluate("window.sent") == "Edited text"
     assert page.evaluate("window.notes[0].title") == "Demo"
     page.goto("https://test.local/popup.html?paste")
-    page.fill("#manualText", "newsletter " * 3001)
+    page.fill("#manualText", "x" * 10001)
     page.click("#retryButton")
     page.wait_for_selector("#successState")
-    assert page.evaluate("window.sent.split(' ').length") == 3000
+    assert page.evaluate("window.sent.length") == 10000
     browser.close()

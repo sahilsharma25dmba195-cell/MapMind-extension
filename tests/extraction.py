@@ -16,7 +16,7 @@ with sync_playwright() as playwright:
           onMessage: {addListener: fn => window.extract = fn},
           sendMessage: result => window.result = result
         }""")
-        for script in ["limits.js", "vendor/Readability.js", "content.js"]:
+        for script in ["vendor/Readability.js", "content.js"]:
             page.add_script_tag(path=ROOT / script)
         result = page.evaluate("""issue => {
           window.extract({issue, action: "mapmind:extract-page-content"}, {}, () => {});
@@ -30,8 +30,8 @@ with sync_playwright() as playwright:
     assert story.strip() in extract(issue)["payload"]["text"]
     assert "error" in extract("<nav>" + "<a href='/'>More stories</a> " * 100 + "</nav>")
     assert "error" in extract("<main><p>Too short.</p></main>")
-    article = extract(f"<article><p>{story * 40}</p></article>")["payload"]
-    assert article["wasTruncated"] and len(article["text"].split()) == 3000
+    article = extract(f"<article><p>{story * 19}</p></article>")["payload"]
+    assert article["wasTruncated"] and len(article["text"]) == 10000
     short = extract(f"<main><span>{story[:260]}</span></main>")["payload"]
     assert short["text"].startswith("The company")
     sandbox = f'<iframe sandbox srcdoc="<nav>Menu</nav>{issue}<script>ignore()</script>"></iframe>'

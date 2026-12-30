@@ -2,7 +2,7 @@ const STORAGE_KEY = "openai_api_key";
 const PROVIDER_STORAGE_KEY = "ai_provider";
 const REQUEST_LOCKS_KEY = "mapmind_request_locks";
 const REQUEST_LOCK_TTL_MS = 90000;
-const VERSION = "1.4.0";
+const VERSION = "1.3.0";
 const REQUEST_ACTION = "mapmind:extract-page-content";
 const RESPONSE_ACTION = "mapmind:page-content";
 
@@ -140,25 +140,16 @@ function cacheElements() {
   elements.versionText = document.querySelector(".version-text");
 }
 
-function wordStatus(value, truncated = false) {
-  const result = mapMindLimit(value);
-  const count = result.words.toLocaleString("en-US");
-  return truncated || result.wasTruncated
-    ? 'Only the first ' + count + ' words will be used'
-    : count + ' / 3,000 words · Up to 15 notes';
-}
-
 function bindEvents() {
   elements.setupSaveButton.addEventListener("click", handleInitialKeySave);
   elements.settingsSaveButton.addEventListener("click", handleSettingsKeySave);
   elements.settingsBackButton.addEventListener("click", () => showState(state.lastNonSettingsState || "ready"));
   document.getElementById("sourceText").addEventListener("input", event => {
-    document.getElementById("pageStats").textContent = wordStatus(event.target.value);
+    document.getElementById("pageStats").textContent = event.target.value.length.toLocaleString() + " / 10,000 characters";
   });
   elements.extractButton.addEventListener("click", () => handleExtractAndImport());
   const manual = document.getElementById("manualText");
   manual.addEventListener("input", () => {
-    document.getElementById("manualStats").textContent = wordStatus(manual.value);
     elements.retryButton.textContent = manual.value.trim() ? "Create notes from pasted text" : state.errorRetryLabel;
   });
   elements.retryButton.addEventListener("click", () => {
@@ -241,7 +232,9 @@ async function initializeReadyView() {
 
 function applyPageData(pageData, fallbackTitle) {
   state.currentPageTitle = truncateText(pageData.title || fallbackTitle || "Current page", 60);
-  document.getElementById("pageStats").textContent = wordStatus(pageData.text, pageData.wasTruncated);
+  document.getElementById("pageStats").textContent = pageData.wasTruncated
+    ? "First 10,000 characters will be used"
+    : pageData.text.trim().split(/\s+/).length.toLocaleString() + " words detected";
   document.getElementById("sourceText").value = pageData.text;
   if (pageData.sourceSelector === "selection" || pageData.sourceSelector === "frame") {
     document.getElementById("preview").open = true;
@@ -338,7 +331,7 @@ async function handleExtractAndImport(pastedText = "") {
     if (text === state.currentPageText && text) {
       pageData = { text, ...state.currentPageMetadata };
     } else if (text || (!retry && state.currentPageText)) {
-      pageData = { ...mapMindLimit(text), charCount: text.length, sourceSelector: "edited" };
+      pageData = { text: text.trim(), charCount: text.length, sourceSelector: "edited" };
     } else {
       pageData = await requestPageContent(tabId);
     }
@@ -505,7 +498,6 @@ function showErrorState(errorInput) {
   elements.errorMessage.textContent = presentation.message;
   document.getElementById("manualEntry").classList.toggle("hidden", !isNonBlockingExtractionError(error));
   document.getElementById("manualText").value = "";
-  document.getElementById("manualStats").textContent = "";
   renderErrorStateControls();
   showState("error");
 }
@@ -892,7 +884,7 @@ function executeScript(tabId) {
     chrome.scripting.executeScript(
       {
         target: { tabId },
-        files: ["limits.js", "vendor/Readability.js", "content.js"]
+        files: ["vendor/Readability.js", "content.js"]
       },
       () => {
         const runtimeError = chrome.runtime.lastError;

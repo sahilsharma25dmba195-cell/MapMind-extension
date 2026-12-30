@@ -1,7 +1,7 @@
 {
   "name": "MapMind Importer",
   "description": "Extract any article or webpage and convert it into structured MapMind notes instantly",
-  "version": "1.4.0",
+  "version": "1.3.0",
   "manifest_version": 3,
   "permissions": [
     "activeTab",
@@ -34,7 +34,6 @@
         "<all_urls>"
       ],
       "js": [
-        "limits.js",
         "vendor/Readability.js",
         "content.js"
       ],

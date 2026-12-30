@@ -85,7 +85,7 @@
 
           <details id="preview">
             <summary>Review or edit text</summary>
-            <textarea class="text-input" id="sourceText" aria-label="Text to convert" rows="6"></textarea>
+            <textarea class="text-input" id="sourceText" aria-label="Text to convert" maxlength="10000" rows="6"></textarea>
           </details>
           <button id="extractButton" class="primary-button" type="button">
             Create notes  →
@@ -129,8 +129,7 @@
           </div>
 
           <label class="hidden" id="manualEntry">Paste newsletter or article text
-            <textarea id="manualText" class="text-input" rows="5" placeholder="Up to 3,000 words"></textarea>
-            <span class="helper-text" id="manualStats" role="status"></span>
+            <textarea id="manualText" class="text-input" maxlength="10000" rows="5" placeholder="Up to 10,000 characters"></textarea>
           </label>
           <button id="retryButton" class="primary-button" type="button">Try again</button>
           <button id="errorActionButton" class="inline-link hidden" type="button">
@@ -171,12 +170,11 @@
             <button id="settingsBackButton" class="ghost-button" type="button">Back</button>
           </div>
 
-          <p class="helper-text version-text">Extension version 1.4.0</p>
+          <p class="helper-text version-text">Extension version 1.3.0</p>
         </section>
       </section>
     </main>
 
-    <script src="limits.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>
