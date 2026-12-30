@@ -7,7 +7,7 @@
 
   const REQUEST_ACTION = "mapmind:extract-page-content";
   const RESPONSE_ACTION = "mapmind:page-content";
-  const MAX_TEXT_LENGTH = 8000;
+  const MAX_TEXT_LENGTH = 10000;
   const MIN_CONTENT_LENGTH = 500;
   const MIN_SENTENCE_COUNT = 8;
   const SHORT_SENTENCE_LENGTH = 40;
@@ -142,7 +142,23 @@
     return best;
   }
 
-  function extractPageContent() {
+  // Rendered text also covers inline spans, open shadow content and mixed table cells.
+  function renderedIssue() {
+    const root = document.querySelector("main, article") || document.body;
+    const text = normalizeExtractedText(root?.innerText);
+    const prose = text.split("\n").filter(line => line.length >= 60 && /[.!?。！？]/u.test(line));
+    return prose.join(" ").length >= 200 ? text : "";
+  }
+
+  function extractPageContent(messageIsIssue) {
+    const selected = window.getSelection()?.toString().trim();
+    if (selected?.length >= 40) {
+      return {
+        title: document.title, text: selected.slice(0, MAX_TEXT_LENGTH),
+        sourceSelector: "selection", charCount: selected.length,
+        wasTruncated: selected.length > MAX_TEXT_LENGTH
+      };
+    }
     let article;
     let normalizedText;
     let sourceSelector = getSourceSelectorHint();
@@ -151,9 +167,17 @@
       normalizedText = normalizeExtractedText(article.textContent);
       validateQuality(normalizedText);
     } catch (error) {
-      normalizedText = readNewsletter();
+      normalizedText = readNewsletter() || renderedIssue();
       if (!normalizedText) throw error;
       sourceSelector = "newsletter";
+    }
+
+    if (messageIsIssue) {
+      const rendered = renderedIssue();
+      if (rendered.length > normalizedText.length) {
+        normalizedText = rendered;
+        sourceSelector = "newsletter";
+      }
     }
 
     const wasTruncated = normalizedText.length > MAX_TEXT_LENGTH;
@@ -173,8 +197,10 @@
       return;
     }
 
+    // Only inspect subframes on explicit issue requests, skipping tiny embeds.
+    if (window !== window.top && (!message.issue || innerWidth < 250 || innerHeight < 120)) return;
     try {
-      const payload = extractPageContent();
+      const payload = extractPageContent(message.issue);
       chrome.runtime.sendMessage({
         action: RESPONSE_ACTION,
         requestId: message.requestId,
