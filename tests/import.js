@@ -19,7 +19,8 @@ const chrome = {
     async update(id, { url }) { urls[id] = url; }
   }
 };
-vm.runInNewContext(read("background.js"), { chrome });
+const context = vm.createContext({ chrome, importScripts: file => vm.runInContext(read(file), context) });
+vm.runInContext(read("background.js"), context);
 const send = (message, sender = {}) => new Promise(resolve => {
   if (!receive(message, sender, resolve)) resolve(null);
 });
@@ -48,3 +49,17 @@ const send = (message, sender = {}) => new Promise(resolve => {
   await removed(tabId);
   assert.deepEqual(pending, {});
 })();
+
+const article = "newsletter ".repeat(2999) + "conclusion";
+assert.equal(context.mapMindLimit(article).wasTruncated, false);
+assert.equal(context.mapMindLimit(article + "\nextra").text, article);
+for (const provider of ["openai", "groq", "perplexity", "gemini"]) {
+  const request = context.buildRequestBody(context.mapMindLimit(article).text, provider, {});
+  assert.equal(request.messages?.[1].content ?? request.contents[0].parts[0].text, article);
+}
+const many = Array.from({ length: 18 }, (_, i) => ({
+  title: "Topic " + i, content: "Important facts from the article.", region: "Global", tags: ["trade", "markets"]
+}));
+const normalized = context.validateAndNormalizeNotes(many);
+assert.equal(normalized.length, 15);
+assert.equal(normalized[14].title, "Topic 14");

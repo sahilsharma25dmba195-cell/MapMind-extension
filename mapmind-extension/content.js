@@ -7,7 +7,6 @@
 
   const REQUEST_ACTION = "mapmind:extract-page-content";
   const RESPONSE_ACTION = "mapmind:page-content";
-  const MAX_TEXT_LENGTH = 10000;
   const MIN_CONTENT_LENGTH = 500;
   const MIN_SENTENCE_COUNT = 8;
   const SHORT_SENTENCE_LENGTH = 40;
@@ -175,9 +174,8 @@
     const selected = window.getSelection()?.toString().trim();
     if (selected?.length >= 40) {
       return {
-        title: document.title, text: selected.slice(0, MAX_TEXT_LENGTH),
-        sourceSelector: "selection", charCount: selected.length,
-        wasTruncated: selected.length > MAX_TEXT_LENGTH
+        title: document.title, ...mapMindLimit(selected),
+        sourceSelector: "selection", charCount: selected.length
       };
     }
     const embedded = messageIsIssue && window === window.top ? readBrewIssue() : "";
@@ -207,8 +205,7 @@
       sourceSelector = "frame";
     }
 
-    const wasTruncated = normalizedText.length > MAX_TEXT_LENGTH;
-    const text = wasTruncated ? normalizedText.slice(0, MAX_TEXT_LENGTH).trimEnd() : normalizedText;
+    const { text, wasTruncated } = mapMindLimit(normalizedText);
 
     return {
       title: String(article?.title || document.title || location.hostname || "Untitled page").trim(),
